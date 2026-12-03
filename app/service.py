@@ -834,7 +834,8 @@ class Service(AssemblyMixin, DrawingsMixin, ImportMixin, TubiMixin, StruttureMix
                     righe.append(['Sviluppo', ' × '.join(fmt_mm(round(v, 1)) for v in sd.flat_size) + ' mm'])
                 return _ok(selection={'kind': 'endmiter', 'feature': f_['id'], 'title': 'Taglio di testa', 'rows': righe,
                                       'def': {'angle': f_.get('angle', 45), 'gap': f_.get('gap', 0),
-                                              'end': f_.get('end', 'entrambe'), 'side': f_.get('side', 'fuori')}})
+                                              'end': f_.get('end', 'entrambe'), 'side': f_.get('side', 'fuori'),
+                                              'plane': f_.get('plane', 'alzata')}})
             if obj_id.startswith('pb='):
                 f_ = self.doc.feature(obj_id[3:])
                 return _ok(selection={'kind': 'edgeflange', 'feature': f_['id'], 'title': 'Piega sul bordo', 'rows': [],
@@ -4412,7 +4413,7 @@ class Service(AssemblyMixin, DrawingsMixin, ImportMixin, TubiMixin, StruttureMix
                                        ('ripiani', 'Livelli (sotto e sopra compresi)'), ('profilo', 'Profilo')]),
         'cancello': ('Cancello', [('L', 'Larghezza fuori tutto'), ('H', 'Altezza fuori tutto'), ('telaio', 'Profilo telaio'),
                                   ('sbarre', 'Profilo sbarre'), ('passo', 'Luce tra le sbarre (circa)')]),
-        'cono': ('Cono / tronco di cono', [('D1', 'Ø grande'), ('D2', 'Ø piccolo (0 = a punta)'), ('H', 'Altezza'),
+        'cono': ('Cono / tronco di cono', [('D1', 'Ø grande'), ('D2', 'Ø piccolo (0 = a punta, uguale = cilindro)'), ('H', 'Altezza'),
                                            ('spessore', 'Spessore'), ('riferimento', 'Misure', {'esterno': 'esterne (finite)', 'interno': 'interne', 'asse': 'in asse lamiera'}),
                                            ('modo', 'Lavorazione', {'press': 'a pieghe (piegatrice)', 'rolled': 'calandrato'}),
                                            ('passo', 'Passo pieghe sul bordo (vuoto = dal raggio)')]),
@@ -6575,7 +6576,7 @@ def _add_recent(path) -> None:
 
 
 def _end_miter_fields(fields: dict) -> dict:
-    from cad_engine.sheetmetal.taglio_testa import ESTREMI, VERSI
+    from cad_engine.sheetmetal.taglio_testa import ESTREMI, PIANI, VERSI
     out = {}
     if 'angle' in fields and str(fields['angle']).strip() != '':
         a = _number(fields['angle'])
@@ -6595,6 +6596,10 @@ def _end_miter_fields(fields: dict) -> dict:
         if fields['side'] not in VERSI:
             raise SteelCADError('Verso sconosciuto.', code='campo')
         out['side'] = fields['side']
+    if 'plane' in fields:
+        if fields['plane'] not in PIANI:
+            raise SteelCADError('Scegli come si misura l’angolo: in pianta o in alzata.', code='campo')
+        out['plane'] = fields['plane']
     return out
 
 

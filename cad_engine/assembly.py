@@ -671,10 +671,12 @@ def solve(asm: Assembly, parts: dict) -> dict:
                 if iid in fatti:
                     continue
                 mie = []
+                # 20/11: «in mezzo» su un telaio di più pezzi ha a e a2 su due pezzi diversi: si aspettano tutti e due
+                pronto = lambda m, k: m[k]['inst'] in fatti and (not m.get(k + '2') or m[k + '2']['inst'] in fatti)  # noqa: E731
                 for m in mates:
-                    if m['b']['inst'] == iid and m['a']['inst'] in fatti:
+                    if m['b']['inst'] == iid and pronto(m, 'a'):
                         mie.append((m, m['a'], m['b']))
-                    elif m['a']['inst'] == iid and m['b']['inst'] in fatti:
+                    elif m['a']['inst'] == iid and pronto(m, 'b'):
                         mie.append((m, m['b'], m['a']))
                 if not mie:
                     continue

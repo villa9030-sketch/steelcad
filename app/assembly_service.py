@@ -845,8 +845,79 @@ class AssemblyMixin(MotoMixin):
         pa, pb = self.asm_parts.get(ia['file']), self.asm_parts.get(ib['file'])
         if pa is None or pb is None:
             raise A.AssemblyError('Uno dei due pezzi non si legge.')
-        r = metti_senza_entrare(pa, ia['R'], ia['T'], pb, ib['R'], opz, fermo.get('point'))
+        # 20/11 (il telaio ALLSER: quattro profili a Z tagliati a 45° e accoppiati di testa): se il pezzo cliccato da
+        # solo non è un telaio con un vano, il telaio sono lui e i pezzi bloccati insieme o accoppiati con lui
+        pezzi = None
+        try:
+            from cad_engine.assembly_vano import telaio
+            solo = bool(telaio(pa, ia['R']).vani)
+        except A.AssemblyError:
+            solo = False
+        if not solo:
+            unito = self._telaio_unito(ia['id'], ib['id'])
+            if unito is not None:
+                pa, pezzi = unito
+        try:
+            r = metti_senza_entrare(pa, ia['R'], ia['T'], pb, ib['R'], opz, fermo.get('point'))
+        except A.AssemblyError as ex:
+            if pezzi is None:
+                raise
+            nomi = ', '.join(f'«{self.asm.instance(x)["name"]}»' for x in dict.fromkeys(i for i, _ in pezzi))
+            raise A.AssemblyError(f'Ho guardato insieme i pezzi del telaio ({nomi}): {ex.message}') from None
+        r['pezzi'] = pezzi                     # faccia del telaio unito → (istanza, faccia sua); None = un pezzo solo
         return ia, ib, r
+
+    def _telaio_unito(self, fermo: str, mobile: str):
+        """Il telaio fatto da più pezzi (20/11): quelli bloccati insieme al pezzo cliccato, se no quelli legati a lui
+        dagli accoppiamenti (il pannello e i suoi compagni esclusi), messi in un pezzo solo nelle coordinate del
+        cliccato. Ritorna (Part, [(istanza, faccia sua)] per ogni faccia del pezzo unito) o None se è da solo."""
+        from cad_engine.topology.naming import _faces_of
+        via = set(A.compagni(self.asm, mobile))
+        membri = [x for x in A.compagni(self.asm, fermo) if x not in via]
+        if len(membri) < 2:
+            membri, coda = [fermo], [fermo]
+            while coda:
+                x = coda.pop()
+                for m in self.asm.mates:
+                    ab = {m['a']['inst'], m['b']['inst']}
+                    if x not in ab:
+                        continue
+                    for y in ab:
+                        for z in A.compagni(self.asm, y):
+                            if z not in via and z not in membri:
+                                membri.append(z)
+                                coda.append(z)
+        if len(membri) < 2:
+            return None
+        ia = self.asm.instance(fermo)
+        Ra, Ta = np.array(ia['R'], dtype=float), np.array(ia['T'], dtype=float)
+        ordine = [i['id'] for i in self.asm.instances if i['id'] in membri]
+        chiave = tuple((x, id(self.asm_parts.get(self.asm.instance(x)['file'])),
+                        tuple(np.round(np.array(self.asm.instance(x)['R'], dtype=float), 9).ravel()),
+                        tuple(np.round(np.array(self.asm.instance(x)['T'], dtype=float), 6))) for x in [fermo] + ordine)
+        cache = self.__dict__.setdefault('_telai_uniti', {})
+        if chiave in cache:
+            return cache[chiave]
+        solidi, pezzi, gruppi = [], [], []
+        for x in ordine:
+            i = self.asm.instance(x)
+            part = self.asm_parts.get(i['file'])
+            if part is None:
+                return None
+            R = Ra.T @ np.array(i['R'], dtype=float)
+            T = Ra.T @ (np.array(i['T'], dtype=float) - Ta)
+            solidi.append(A.placed_shape(part, R.tolist(), T.tolist()).wrapped)
+            n = len(_faces_of(part.shape))
+            gruppi.append((len(pezzi), n, part))
+            pezzi += [(x, k) for k in range(n)]
+        forma = A._compound(solidi)
+        if len(_faces_of(forma)) != len(pezzi):
+            return None
+        unito = A.Part(Path('telaio unito'), 0.0, None, None, forma, {})
+        if len(cache) > 8:
+            cache.clear()
+        cache[chiave] = (unito, pezzi)
+        return cache[chiave]
 
     @staticmethod
     def _vano_info(ia, ib, r) -> dict:
@@ -890,7 +961,14 @@ class AssemblyMixin(MotoMixin):
             ib['R'], ib['T'] = r['R'].tolist(), r['T'].tolist()
             self.asm.mates = self._senza_accoppiamenti_tra(ia['id'], ib['id'])   # anche dei pezzi bloccati con loro
             usati = {m['id'] for m in self.asm.mates}
-            fa = lambda k: self._asm_face(ia['id'], k)          # noqa: E731
+            pezzi = r.get('pezzi')
+            if pezzi:                                   # il telaio fatto da più pezzi: ogni faccia sul suo pezzo
+                for x in dict.fromkeys(i for i, _ in pezzi):
+                    if x != ia['id']:
+                        self.asm.mates = self._senza_accoppiamenti_tra(x, ib['id'])
+                fa = lambda k: self._asm_face(*pezzi[k])        # noqa: E731
+            else:
+                fa = lambda k: self._asm_face(ia['id'], k)      # noqa: E731
             fb = lambda k: self._asm_face(ib['id'], k)          # noqa: E731
 
             def nuovo(tipo, lato=None, **refs):

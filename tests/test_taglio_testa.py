@@ -131,3 +131,55 @@ def test_cornice_di_quattro_testa_a_testa_si_chiude(tmp_path):
         assert float(np.dot(RA @ x[2], RB @ y[2])) == pytest.approx(-1, abs=1e-6)
         assert float(np.linalg.norm((RB @ y[1] + TB) - (RA @ x[1] + TA))) == pytest.approx(gioco, abs=1e-4)
     assert 'Nessuna interferenza' in s.asm_interferences()['message']
+
+
+def profilo_z():
+    """Il pezzo di Stefano (20/11): fondo 500 × 20, piega davanti 30 su, piega sulla piega 40 giù (profilo a Z)."""
+    s = Service()
+    assert s.new_project('lamiera', {'name': 'Z', 'larghezza': 500, 'profondita': 20, 'spessore': 1.5, 'raggio': 1, 'k': 0.21})['ok']
+    assert s.add_flange('SM1', 'L1', {'length': '30'})['ok']
+    assert s.add_flange('SM1', None, {'length': '40', 'direction': 'down'}, 'FL1')['ok']
+    return s
+
+
+@pytest.mark.parametrize('gioco', [0, 2])
+@pytest.mark.parametrize('lato', ['fuori', 'dentro'])
+def test_in_pianta_un_piano_in_piedi_di_sbieco_su_tutto_il_profilo(gioco, lato):
+    """In pianta: il piano è verticale e va a 45° attraverso tutta la profondità (58,5): punta lunga dietro (fuori,
+    il bordo del fondo senza piega, y = 20) o davanti (dentro, la punta della piega da 40, y = −38,5)."""
+    s = profilo_z()
+    prima = s.state()['sheet']['data']['flat_area']
+    r = s.add_end_miter({'angle': 45, 'gap': gioco, 'end': 'entrambe', 'plane': 'pianta', 'side': lato})
+    assert r['ok'], r
+    assert s.state()['errors'] == []
+    assert s.select(r['select'])['selection']['def']['plane'] == 'pianta'
+    sol = bd.Shape.cast(s.result.body.shape)
+    bb = sol.bounding_box()
+    assert bb.min.Y == pytest.approx(-38.5, abs=1e-3) and bb.max.Y == pytest.approx(20, abs=1e-3)
+    sg = 1 if lato == 'fuori' else -1                  # la punta: y = 20 (fuori) o y = −38,5 (dentro)
+    y0 = 20 if lato == 'fuori' else -38.5
+    r2 = math.sqrt(2)
+    inizio = lambda p: (p.X - sg * (y0 - p.Y)) / r2      # distanza dal piano della testa all'inizio (dentro il pezzo > 0)
+    fine = lambda p: (500 - p.X - sg * (y0 - p.Y)) / r2
+    for v in sol.vertices():
+        p = bd.Vector(v)
+        assert inizio(p) >= gioco / 2 - 1e-6 and fine(p) >= gioco / 2 - 1e-6, p
+    # il fondo e la piega da 40 (orizzontali) tagliati proprio sul piano, alle due teste
+    sul_piano = [f for f in sol.faces() if abs(f.normal_at().Z) < 1e-6 and abs(abs(f.normal_at().X) - 1 / r2) < 1e-4
+                 and abs(abs(f.normal_at().Y) - 1 / r2) < 1e-4]
+    assert len(sul_piano) == 4
+    for f in sul_piano:
+        c = f.center()
+        assert min(inizio(c), fine(c)) == pytest.approx(gioco / 2, abs=1e-6)
+    # le punte: una sola punta lunga per testa, dal lato scelto
+    assert min(bd.Vector(v).X for v in sol.vertices() if abs(bd.Vector(v).Y - y0) < 1e-6) == pytest.approx(gioco / 2 * r2, abs=1e-6)
+    assert s.state()['sheet']['data']['flat_area'] < prima
+
+
+def test_in_alzata_resta_quello_di_sempre():
+    """Senza «plane» (i progetti salvati prima del 20/11) il taglio è quello in alzata: uguale a prima."""
+    a, b = vassoio(), vassoio()
+    assert a.add_end_miter({'angle': 45, 'gap': 2})['ok']
+    assert b.add_end_miter({'angle': 45, 'gap': 2, 'plane': 'alzata'})['ok']
+    assert a.state()['sheet']['data']['flat_area'] == pytest.approx(b.state()['sheet']['data']['flat_area'], rel=1e-9)
+    assert a.add_end_miter({'plane': 'boh'})['ok'] is False

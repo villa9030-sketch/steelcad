@@ -28,6 +28,11 @@ from ..expressions import evaluate
 ESTREMI = {'fine': 'alla fine', 'inizio': 'all’inizio', 'entrambe': 'alle due teste'}
 VERSI = {'fuori': 'il fondo è il lato esterno (le pieghe vanno verso l’interno)',
          'dentro': 'il fondo è il lato interno (le pieghe vanno verso l’esterno)'}
+# 20/11: da dove si misura l'angolo. «alzata» = di sempre (il piano sale dal fondo, cornice vista di fronte);
+# «pianta» = il piano sta in piedi sul fondo e va di sbieco attraverso il fondo (cornice vista dall'alto: due profili
+# appoggiati sul fondo chiudono l'angolo in pianta). In pianta 'fuori' = punta lunga dalla parte opposta alla prima
+# piega del fondo (dietro), 'dentro' = dalla parte della piega (davanti).
+PIANI = {'alzata': 'in alzata (il piano sale dal fondo)', 'pianta': 'in pianta (di sbieco sul fondo)'}
 
 
 def _num(fdef, key, ctx, cosa, fid, default):
@@ -60,7 +65,7 @@ def _due_punti(p, data, t):
     return [g.p(u, s, 0), g.p(u, s, t)]
 
 
-def linee_di_taglio(data, angolo: float, gioco: float, estremi: str, verso: str = 'fuori'):
+def linee_di_taglio(data, angolo: float, gioco: float, estremi: str, verso: str = 'fuori', piano: str = 'alzata'):
     """I contorni da togliere sullo sviluppo (facce nel piano dello sviluppo), uno per testa."""
     from . import _orienta
     t = data.thickness
@@ -75,6 +80,8 @@ def linee_di_taglio(data, angolo: float, gioco: float, estremi: str, verso: str 
     N = data.plane.z_dir
     w = N.cross(e).normalized()                      # di traverso, nello sviluppo
     H = radici[0].zf.normalized()                    # verso dove salgono le pieghe del fondo
+    if piano == 'pianta':
+        H = radici[0].n.normalized()                 # attraverso il fondo, verso la prima piega
     O3 = radici[0].p(0, 0, 0)                        # sulla faccia esterna del fondo
     vertici = [bd.Vector(v) for v in data.flat.vertices()] or [data.flat.center()]
     xs = [v.dot(e) for v in vertici]
@@ -101,7 +108,15 @@ def linee_di_taglio(data, angolo: float, gioco: float, estremi: str, verso: str 
         pts = _due_punti(punto(xm, wv), data, t)
         hh = [(q - O3).dot(H) for q in pts]
         altezze.append(hh)
-    if verso == 'dentro':
+    if piano == 'pianta':
+        # misurate dal punto più lontano (o più vicino) alla prima piega: lì la punta lunga
+        if verso == 'dentro':
+            cima = max(max(h) for h in altezze)
+            altezze = [[cima - x for x in h] for h in altezze]
+        else:
+            fondo = min(min(h) for h in altezze)
+            altezze = [[x - fondo for x in h] for h in altezze]
+    elif verso == 'dentro':
         cima = max(max(h) for h in altezze)
         altezze = [[cima - x for x in h] for h in altezze]
     tg = math.tan(math.radians(angolo))
@@ -143,8 +158,11 @@ def build_end_miter(fdef: dict, ctx):
     verso = fdef.get('side', 'fuori')
     if verso not in VERSI:
         raise FeatureError(f'Verso «{verso}» sconosciuto.', feature=fid)
+    piano = fdef.get('plane', 'alzata')
+    if piano not in PIANI:
+        raise FeatureError(f'Piano «{piano}» sconosciuto: alzata o pianta.', feature=fid)
     try:
-        contorni = linee_di_taglio(data, angolo, gioco, estremi, verso)
+        contorni = linee_di_taglio(data, angolo, gioco, estremi, verso, piano)
     except FeatureError as ex:
         raise FeatureError(ex.message, feature=fid) from None
     return _cut_from_flat(fdef, body, data, contorni, data.thickness)

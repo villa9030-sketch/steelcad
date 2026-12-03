@@ -2731,23 +2731,37 @@ async function disegnaSopra(aiuto) {
   if (await apply(r)) { await enterSketch(r.sketch); if (aiuto) toast(aiuto); }
 }
 // taglio di testa inclinato (a 45° per i cassoni a cornice): i campi, nella finestra nuova e nel pannello
+// 20/11 «in pianta»: il piano sta in piedi sul fondo e va di sbieco attraverso il profilo (cornice vista dall'alto)
+const LATI_TESTA = {
+  alzata: { fuori: 'il fondo (le pieghe vanno dentro)', dentro: 'il lato delle pieghe' },
+  pianta: { fuori: 'dietro', dentro: 'davanti' } };
 function campiTesta(d, cls = 'form') {
   const opt = (v, l, cur) => `<option value="${v}"${v === cur ? ' selected' : ''}>${l}</option>`;
+  const pl = d.plane === 'pianta' ? 'pianta' : 'alzata';
   return `<div class="${cls}">
+    <label>Angolo misurato<select class="field" id="tt-plane">${opt('pianta', 'in pianta', pl)}${opt('alzata', 'in alzata', pl)}</select></label>
     <label>Angolo<span class="inp"><input class="field" id="tt-ang" value="${esc(String(d.angle).replace('.', ','))}"><i>°</i></span></label>
     <label>Gioco di saldatura (totale)<span class="inp"><input class="field" id="tt-gap" value="${esc(String(d.gap).replace('.', ','))}"><i>mm</i></span></label>
     <label>Teste<select class="field" id="tt-end">${opt('entrambe', 'tutte e due', d.end)}${opt('inizio', 'solo all’inizio', d.end)}${opt('fine', 'solo alla fine', d.end)}</select></label>
-    <label>Lato che resta lungo<select class="field" id="tt-side">${opt('fuori', 'il fondo (le pieghe vanno dentro)', d.side)}${opt('dentro', 'il lato delle pieghe', d.side)}</select></label></div>
-    <p class="hint">Un piano unico taglia tutte le facce e le pieghe: passa per lo spigolo esterno della testa, così due pezzi tagliati uguali combaciano nell’angolo. Il gioco è il totale tra i due pezzi: ognuno si accorcia della metà.</p>`;
+    <label>Lato che resta lungo<select class="field" id="tt-side">${opt('fuori', LATI_TESTA[pl].fuori, d.side)}${opt('dentro', LATI_TESTA[pl].dentro, d.side)}</select></label></div>
+    <p class="hint"><b>In pianta</b>: di sbieco sul fondo, due profili chiudono l’angolo visti dall’alto; la punta lunga dietro (il bordo del fondo senza piega) o davanti. <b>In alzata</b>: il cassone a cornice visto di fronte. Un piano unico taglia tutte le facce e le pieghe: passa per lo spigolo esterno della testa, così due pezzi tagliati uguali combaciano nell’angolo. Il gioco è il totale tra i due pezzi: ognuno si accorcia della metà.</p>`;
 }
-const leggiTesta = () => ({ angle: $('#tt-ang').value.trim(), gap: $('#tt-gap').value.trim(), end: $('#tt-end').value, side: $('#tt-side').value });
+const leggiTesta = () => ({ angle: $('#tt-ang').value.trim(), gap: $('#tt-gap').value.trim(), end: $('#tt-end').value, side: $('#tt-side').value, plane: $('#tt-plane').value });
+// cambiando «in pianta / in alzata» cambiano anche i nomi dei lati
+function legaTesta() {
+  $('#tt-plane').addEventListener('change', () => {
+    const L = LATI_TESTA[$('#tt-plane').value];
+    [...$('#tt-side').options].forEach(o => { o.textContent = L[o.value]; });
+  });
+}
 function tagliaTesta() {
   if (!S?.sheet?.data) { toast('Il taglio di testa si fa su una lamiera piegata: prima fai le pieghe.', 'err'); return; }
-  modal(`<h3>Taglio di testa a 45°</h3>${campiTesta({ angle: 45, gap: 0, end: 'entrambe', side: 'fuori' })}
+  modal(`<h3>Taglio di testa a 45°</h3>${campiTesta({ angle: 45, gap: 0, end: 'entrambe', side: 'fuori', plane: 'pianta' })}
     <div class="acts"><button class="btn" id="m-no">Annulla</button><button class="btn primary" id="m-ok">Taglia</button></div>`, close => {
     $('#m-no').onclick = close;
     $('#m-ok').onclick = () => { const v = leggiTesta(); close(); inCoda(async () => { const r = await call('add_end_miter', v); if (await apply(r) && r.select) await select(r.select); }); };
     $('#modal-box').onkeydown = ev => { if (ev.key === 'Enter') $('#m-ok').click(); if (ev.key === 'Escape') close(); };
+    legaTesta();
     $('#tt-gap').focus(); $('#tt-gap').select();
     conAnteprima('add_end_miter', () => [leggiTesta()]);
   });
@@ -2758,6 +2772,7 @@ function pannelloTesta(s) {
     corpo: campiTesta(s.def, 'ff'), dettagli: s.rows, fine: '<button class="btn primary big" id="tt-ok">Applica</button>' });
   const vai = () => inCoda(async () => { const r = await call('edit_end_miter', s.feature, leggiTesta()); if (await apply(r) && r.select) await select(r.select); });
   $('#tt-ok').onclick = vai;
+  legaTesta();
   ['#tt-ang', '#tt-gap'].forEach(q => { $(q).onkeydown = ev => { if (ev.key === 'Enter') vai(); }; });
   $('#tt-del').onclick = () => confermaElimina('sheet_miter', s.feature, 'Taglio di testa');
 }
@@ -7657,6 +7672,7 @@ function renderSheet() {
   const pieghe = data && data.bend_rows ? (data.bend_rows.length ? `<table class="grid"><thead><tr><th>Piega</th><th class="n">Angolo</th><th class="n">Linea mm</th><th class="n">Correzione mm</th></tr></thead><tbody>
     ${data.bend_rows.map(b => `<tr><td>P${b.n}</td><td class="n">${num(b.angle, 2)}°</td><td class="n">${num(b.length, 1)}</td><td class="n">${b.correction == null ? '' : num(b.correction, 3)}</td></tr>`).join('')}</tbody></table>
     <p class="hint">Correzione totale ${num(data.shape_info?.correzione_totale || 0, 2)} mm, già messa nello sviluppo.</p>`
+    : data.shape_info?.cilindro ? `<p class="hint">Cilindro calandrato: nessuna piega. Sviluppo ${num(data.shape_info.lunghezza_sviluppo, 2)} × ${num(data.flat_size?.[1], 1)} mm (circonferenza in asse lamiera, Ø ${num(data.shape_info.diametro_asse, 2)}).</p>`
     : `<p class="hint">Calandrato: nessuna piega. Corona con raggi ${num(data.shape_info?.raggio_grande, 2)} e ${num(data.shape_info?.raggio_piccolo, 2)} mm, settore ${num(data.shape_info?.angolo_settore, 3)}°.</p>`)
     : data && data.bends.length ? `<table class="grid"><thead><tr><th>Flangia</th><th>Lato</th><th class="n">L</th><th class="n">Angolo</th><th>Verso</th>
     <th class="n" title="Raggio interno di piega (mm)">Raggio</th><th class="n" title="K-factor: dove sta la fibra neutra nello spessore">K</th><th class="n" title="Allungamento (BA): lunghezza della fibra neutra nella piega, mm">Allung.</th><th class="n" title="Detrazione (BD): quanto si toglie alla somma delle quote esterne, mm">Detraz.</th></tr></thead><tbody>${data.bends.map(b => `<tr data-fl="${esc(b.flange)}">
@@ -8603,7 +8619,7 @@ function newDialog(iniziale = 'lamiera', daHome = false) {
       campi: [{ k: 'piano', l: 'Da dove la guardi mentre la disegni', v: 'XZ',
         scelte: { XZ: 'Di fronte: cancelli, spalle, portali', XY: 'Dall’alto: basamenti, telai a terra', YZ: 'Di fianco' } }] },
     cono: { titolo: 'Cono o tronco di cono', bottone: 'Crea il cono', nota: 'Misure finite del pezzo.', nome: 'Tronco di cono',
-      campi: [{ k: 'D1', l: 'Diametro grande', v: 400, lettera: 'A' }, { k: 'D2', l: 'Diametro piccolo (0 = a punta)', v: 200, lettera: 'B' },
+      campi: [{ k: 'D1', l: 'Diametro grande', v: 400, lettera: 'A' }, { k: 'D2', l: 'Diametro piccolo (0 = a punta, uguale = cilindro)', v: 200, lettera: 'B' },
         { k: 'H', l: 'Altezza', v: 300, lettera: 'C' }, { k: 'spessore', l: 'Spessore', v: 2 },
         { k: 'modo', l: 'Come lo fai', v: 'press', scelte: { press: 'a pieghe, con la piegatrice', rolled: 'calandrato' } },
         { k: 'riferimento', l: 'Le misure sono', v: 'esterno', scelte: RIF },

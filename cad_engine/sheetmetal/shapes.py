@@ -455,8 +455,10 @@ def build_shape(fdef: dict, ctx) -> NamedShape:
     passo = v('pitch', 'il passo delle pieghe') if passo not in (None, '') else None
     if kind == 'cone':
         Dg, Dp, H = v('d1', 'il Ø grande'), v('d2', 'il Ø piccolo', 0), v('height', 'l’altezza')
-        if Dg <= 0 or Dp < 0 or H <= 0 or Dp >= Dg:
-            raise FeatureError('Il cono vuole Ø grande > Ø piccolo ≥ 0 e altezza > 0.', feature=fid)
+        if Dg <= 0 or Dp < 0 or H <= 0 or Dp > Dg + 1e-9:
+            raise FeatureError('Il cono vuole Ø grande ≥ Ø piccolo ≥ 0 e altezza > 0 (Ø uguali = cilindro).', feature=fid)
+        cilindro = abs(Dg - Dp) < 1e-9                 # 03/12: Ø uguali = virola (striscia calandrata o a pieghe)
+        Dp = Dg if cilindro else Dp
         rif = fdef.get('ref', 'esterno')
         calandrato = fdef.get('mode') == 'rolled'
         rg = Dg / 2
@@ -466,11 +468,11 @@ def build_shape(fdef: dict, ctx) -> NamedShape:
         S3 = S if Dp > 0 else cono_facce(Dg, 4 * t * Dg / max(H, 1), H, t, rif, n)[0]   # la punta vera non si ispessisce
         if calandrato:
             solido = _cono_liscio(rgm, rpm, H, t)
-            flat, linee, righe, info = _sviluppo_cono_liscio(rgm, rpm, H)
+            flat, linee, righe, info = (_sviluppo_cilindro(rgm, H) if cilindro else _sviluppo_cono_liscio(rgm, rpm, H))
         else:
             solido = _solido(S3, t)
             flat, linee, righe, info = _sviluppo_facce(S, r_piega, k_piega, t)
-        nome = 'Tronco di cono' if Dp > 0 else 'Cono'
+        nome = ('Cilindro calandrato' if calandrato else 'Cilindro a pieghe') if cilindro else             ('Tronco di cono' if Dp > 0 else 'Cono')
     elif kind == 'transition':
         A, B, D, H = v('a', 'il lato A'), v('b', 'il lato B'), v('d', 'il Ø del tondo'), v('height', 'l’altezza')
         ex, ey = v('ex', 'lo spostamento X', 0), v('ey', 'lo spostamento Y', 0)
@@ -700,6 +702,16 @@ def _cono_liscio(rg, rp, H, t):
     # taglio a z = 0 e z = H: le facce di testa orizzontali, come un pezzo vero
     scatola = bd.Box(4 * (rg + t), 4 * (rg + t), H, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
     return sol & scatola
+
+
+def _sviluppo_cilindro(r, H):
+    """Virola calandrata (03/12): il rettangolo lungo come la circonferenza in asse lamiera (2π·r, r già a metà
+    spessore), alto come il cilindro. Nessuna piega: la calandratura va da un capo all'altro."""
+    L = 2 * math.pi * r
+    flat = bd.Face(bd.Wire.make_polygon([(0, 0, 0), (L, 0, 0), (L, H, 0), (0, H, 0)], close=True))
+    info = {'pieghe': 0, 'angolo_max': 0.0, 'correzione_totale': 0.0, 'avvisi': [],
+            'cilindro': True, 'diametro_asse': 2 * r, 'lunghezza_sviluppo': L}
+    return flat, [], [], info
 
 
 def _sviluppo_cono_liscio(rg, rp, H):
